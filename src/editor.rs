@@ -6,7 +6,7 @@ use quartz::{App, Result, Screen, Terminal, status};
 fn gui() -> bool {
     !crate::VIEW.is_empty()
 }
-const FILE_BYTES: usize = 4096;
+pub const FILE_BYTES: usize = 4096;
 
 pub fn run(app: App) -> Result<i32> {
     let mut screen = app.terminal()?;
@@ -144,6 +144,7 @@ fn edit(
     fresh: bool,
     resume: u16,
 ) -> Result<i32> {
+    let mut history = crate::History::new(app);
     let mut frame = Screen::new();
     let output = app.output()?;
     let mut pos = usize::from(resume & 8191).min(len);
@@ -247,7 +248,22 @@ fn edit(
             }
             continue;
         }
+        let changes = match key {
+            8 => pos > 0,
+            b'\n' | b'\t' | 32..=126 => len < FILE_BYTES,
+            _ => false,
+        };
+        if changes {
+            history.remember(&bytes[..len], pos, dirty);
+        }
         match key {
+            26 if gui() => match history.undo(bytes) {
+                Ok(previous) => {
+                    (len, pos, dirty) = previous;
+                    status = "Undone";
+                }
+                Err(reason) => status = reason,
+            },
             24 if !dirty => return Ok(0),
             24 => {
                 confirm = true;
@@ -263,6 +279,7 @@ fn edit(
                     .and_then(|_| app.commit())
                     .is_ok()
                 {
+                    history.clear();
                     dirty = false;
                     status = "Saved";
                 } else {
